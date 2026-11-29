@@ -1,0 +1,34 @@
+name: score cutover check
+# One real signed push to the score service's new host, before DNS moves.
+# The token is minted for the production audience and posted to the URL in
+# the SCORE_TARGET repository variable.
+on: workflow_dispatch
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: {persist-credentials: false}
+      - uses: getplumber/plumber@v0.7.23
+        with:
+          score-push: false
+          soft-fail: true
+          upload-sarif: false
+          upload-artifacts: false
+      - name: Push the report with a production-audience token
+        env:
+          TARGET: ${{ vars.SCORE_TARGET }}
+        run: |
+          set -euo pipefail
+          token="$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://score.getplumber.io" | jq -r .value)"
+          test -s plumber-report.json
+          code="$(curl -sS -o response.txt -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            --data-binary @plumber-report.json "$TARGET/github.com/${GITHUB_REPOSITORY}")"
+          echo "push: $code"
+          head -c 400 response.txt; echo
+          case "$code" in 20?) ;; *) exit 1 ;; esac
